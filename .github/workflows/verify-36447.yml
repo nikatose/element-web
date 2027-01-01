@@ -1,0 +1,43 @@
+name: Verify Element Web 36447
+on:
+    push:
+        branches: [ci/36447-cancel-pending-ringing]
+permissions:
+    contents: read
+jobs:
+    regression:
+        runs-on: ubuntu-26.04
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+              with:
+                  cache: true
+                  install: false
+            - name: Install dependencies
+              run: ./scripts/layered.sh
+            - name: Verify failure before fix
+              shell: bash
+              run: |
+                  git checkout 80ec24fb98e8fa23146022bf7b0a3c0f4ad84dc2 -- apps/web/src/LegacyCallHandler.tsx apps/web/src/audio/BackgroundAudio.ts
+                  set +e
+                  pnpm test:unit apps/web/src/LegacyCallHandler.test.ts apps/web/src/audio/BackgroundAudio.test.ts --reporter=json --outputFile=before.json
+                  status=$?
+                  set -e
+                  test "$status" -ne 0
+                  node --input-type=commonjs <<'JS'
+                  const assert = require('node:assert/strict');
+                  const report = require('./before.json');
+                  const all = report.testResults.flatMap(f => f.assertionResults);
+                  const failed = all.filter(t => t.status === 'failed');
+                  console.log(failed.map(t => ({ name: t.fullName, failures: t.failureMessages })));
+                  assert.equal(failed.length, 3);
+                  assert.equal(failed.filter(t => t.fullName.includes('cancels a pending')).length, 2);
+                  assert.equal(failed.filter(t => t.fullName.includes('does not replace a new ring')).length, 1);
+                  JS
+            - name: Verify success after fix
+              run: |
+                  git checkout e1ee32a40e5a14766976ff8d7918b6ad4ac44d6f -- apps/web/src/LegacyCallHandler.tsx apps/web/src/audio/BackgroundAudio.ts
+                  pnpm test:unit apps/web/src/LegacyCallHandler.test.ts apps/web/src/audio/BackgroundAudio.test.ts --reporter=default
